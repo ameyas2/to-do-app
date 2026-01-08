@@ -1,0 +1,132 @@
+[200~apiVersion: v1
+kind: Namespace
+metadata:
+  name: to-do-app-ns
+  labels:
+    name: to-do-app-ns
+
+---
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  namespace: to-do-app-ns
+  name: to-do-app-depl
+  labels:
+    app: to-do-app-depl-lbl
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate # This is the default and can be omitted
+    rollingUpdate:
+      maxUnavailable: 25% # Max percentage of Pods that can be unavailable during the update
+      maxSurge: 25%
+  selector:
+    matchLabels:
+      app: to-do-app-pod-lbl
+  template:
+    metadata:
+      name: to-do-app-pod
+      namespace: to-do-app-ns
+      labels:
+        app: to-do-app-pod-lbl
+    spec:
+      containers:
+        - image: ameyas5/to-do-app:latest
+          name: to-do-app
+          ports:
+            - name: to-do-app-port
+              containerPort: 80
+          imagePullPolicy: Always
+          resources:
+            requests:
+              cpu: 500m
+              memory: 1Gi
+            limits:
+              cpu: 1
+              memory: 2Gi
+
+---
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: to-do-app-svc
+  labels:
+    app: to-do-app-svc-lbl
+  namespace: to-do-app-ns
+spec:
+  selector:
+    app: to-do-app-pod-lbl
+  #type: NodePort
+  type: LoadBalancer
+  ports:
+    - name: svc-port
+      #nodePort: 32000
+      protocol: TCP
+      port: 9877
+      targetPort: 80
+  #type: ClusterIP
+  #externalIPs:
+  #- "192.168.29.213"
+
+---
+
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: to-do-app-ingress
+  namespace: to-do-app-ns
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - pathType: Prefix
+            backend:
+              service:
+                name: to-do-app-svc
+                port:
+                  number: 9877
+            path: /
+
+---
+
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: to-do-app-hpa
+  namespace: to-do-app-ns
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: to-do-app-depl
+  minReplicas: 3
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 30    # scale if avg CPU > 30%
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: 40    # scale if avg memory > 40%
+  behavior: # Optional: Customize scaling behavior, including downscaling
+    scaleDown:
+      stabilizationWindowSeconds: 300 # Wait 5 minutes before scaling down
+      policies:
+        - type: Pods
+          value: 1
+          periodSeconds: 60 # Remove 1 pod every 60 seconds
+        - type: Percent
+          value: 10
+          periodSeconds: 60 # Remove 10% of pods every 60 seconds
+      selectPolicy: Min # Choose the policy that results in the minimum reduction
